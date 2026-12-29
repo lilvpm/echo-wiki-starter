@@ -46,3 +46,7 @@ Nothing here installs itself or runs on its own. The beginner exercise works by 
 **What is left out:** the author's own wiki content, accounts, addresses and secrets. Echo's real wiki is private; only its structure and rules are described here.
 
 Keep the starter reusable. Personal sources, answers, access choices, logs and backups belong in a separate private workspace. Before any public release of the kit, require independent privacy and security review of the exact proposed release and explicit approval from whoever owns that copy.
+
+## License
+
+MIT. See [`LICENSE`](LICENSE). You may copy, change and share everything here, including the code and skills, as long as the license notice stays with it. It comes with no warranty.
