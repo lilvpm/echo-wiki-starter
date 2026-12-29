@@ -73,6 +73,16 @@ in chat with fictional data.
 If no file tools are available, produce labeled text blocks for me to save.
 Do not report any action or check as done without evidence.
 
+If I want more than a notebook (skills, working memory, a task runner,
+phone or voice access), read build/README.md and match my wishes to its
+layers. Build the lowest layer that serves me, test it, show me it working,
+then offer the next. Do the setup work yourself wherever your tools and my
+permissions allow, and ask me only for the decisions that are mine. Treat
+reference/ as code to read and adapt for my computer, never as something
+to run unchanged. Before anything on my computer becomes reachable from the
+internet, explain who could reach it and what they could do, and wait for
+my clear yes.
+
 Use SETUP_GUIDE.md to create a separate private workspace only when
 authorized. Keep this starter unchanged. Use ARCHITECTURE.md for the
 page format and update rules. Use TEST_DRIVE.md for a disposable trial.

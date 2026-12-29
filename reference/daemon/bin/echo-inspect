@@ -1,0 +1,7 @@
+#!/usr/bin/env python3
+"""Read a fixed task summary. No writes, arbitrary commands, SQL or log paths."""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from echo_daemon.inspection import main
+main()

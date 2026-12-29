@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Installed by daemon/bin/install-launchd, which fills in the @...@ values. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.example.echo.daemon</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@PYTHON@</string>
+		<string>-I</string>
+		<string>-u</string>
+		<string>-c</string>
+		<string>import sys; sys.path.insert(0, '@DAEMON@'); from echo_daemon.cli import main; main(['daemon'])</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>@DAEMON@</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<!-- Standard, not Background: agents and their builds, tests and Unity batch runs inherit
+	     this. Measured Dec 10, 2026 (M3): Background ran CPU work ~10x and disk I/O ~6x slower
+	     and roughly doubled QMD hybrid search; Standard matches an interactive local agent. -->
+	<key>ProcessType</key>
+	<string>Standard</string>
+	<key>StandardOutPath</key>
+	<string>@LOGS@/echod.log</string>
+	<key>StandardErrorPath</key>
+	<string>@LOGS@/echod.log</string>
+</dict>
+</plist>

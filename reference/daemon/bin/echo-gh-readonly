@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Read-only GitHub access for Echo agents (profiles with github_read = true).
+
+Claude's permission rules match the command *text*, which can't safely tell
+`gh api repos/x` from `gh api repos/x -"X" DELETE` (the shell removes the
+quotes after the rule has matched). So read-only profiles never get `gh api`
+directly: they get this wrapper, which sees the real argv after the shell has
+parsed it, accepts only an allowlist, and runs the real gh only for:
+
+  auth status [--active]
+  repo list [OWNER] [filters] [--json/--jq/--template]
+  repo view [REPO] [--branch B] [--json/--jq/--template]
+  search repos [QUERY...] [filters] [--json/--jq/--template]
+  api ENDPOINT [--paginate] [--slurp] [--include] [--silent]
+               [--header 'Accept: ...' | 'X-GitHub-Api-Version: ...']
+               [--jq/--template]
+
+`gh api` sends GET unless it gets -X/--method, -f/-F/--field/--raw-field or
+--input; none of those are accepted, and neither is the graphql endpoint
+(GraphQL is always POST and can carry mutations). Anything not listed above,
+any unknown flag, combined short flags (-iX) and `--` are refused, so a flag a
+future gh adds is refused too until someone adds it here. --web, --show-token,
+--hostname and full URLs are refused.
+
+The real gh comes from fixed install paths, never from PATH or the environment,
+so a caller can't point this wrapper at another program."""
+
+from __future__ import annotations
+
+import os
+import re
+import sys
+
+REAL_GH = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh")
+V, B = "value", "bool"   # a flag that takes a value / a boolean switch
+
+OUTPUT = {"--json": V, "-q": V, "--jq": V, "-t": V, "--template": V}
+HELP = {"--help": B}
+
+COMMANDS: dict[tuple[str, ...], dict] = {
+    # No -t here: for `auth status`, -t is --show-token. No -h: it's --hostname.
+    ("auth", "status"): {"flags": {"-a": B, "--active": B, **HELP}, "max_args": 0},
+    ("repo", "list"): {"flags": {"-L": V, "--limit": V, "--visibility": V, "--source": B,
+                                 "--fork": B, "--archived": B, "--no-archived": B,
+                                 "-l": V, "--language": V, "--topic": V, **OUTPUT, **HELP},
+                       "max_args": 1},
+    ("repo", "view"): {"flags": {"-b": V, "--branch": V, **OUTPUT, **HELP}, "max_args": 1},
+    ("search", "repos"): {"flags": {"--owner": V, "--language": V, "-L": V, "--limit": V,
+                                    "--sort": V, "--order": V, "--visibility": V,
+                                    "--archived": B, "--topic": V, "--stars": V, "--forks": V,
+                                    "--size": V, "--created": V, "--updated": V,
+                                    "--license": V, "--match": V, "--include-forks": V,
+                                    "--followers": V, "--good-first-issues": V,
+                                    "--help-wanted-issues": V, "--number-topics": V,
+                                    **OUTPUT, **HELP},
+                          "max_args": None},
+    # No --json for gh api (it has none); -t/--template is gh api's Go template.
+    ("api",): {"flags": {"--paginate": B, "--slurp": B, "-i": B, "--include": B,
+                         "--silent": B, "-H": V, "--header": V,
+                         "-q": V, "--jq": V, "-t": V, "--template": V, **HELP},
+               "max_args": 1, "min_args": 1},
+}
+
+HEADERS_OK = {"accept", "x-github-api-version"}
+# A REST path: letters, digits and URL path/query punctuation, plus gh's {owner}/{repo}.
+ENDPOINT = re.compile(r"^/?[A-Za-z0-9][A-Za-z0-9._~/{}%?=&,:+-]*$")
+
+
+def _endpoint_problem(ep: str) -> str | None:
+    if "://" in ep or not ENDPOINT.match(ep):
+        return f"endpoint {ep!r} must be a REST API path such as repos/OWNER/REPO"
+    first = re.split(r"[/?]", ep.lstrip("/"), maxsplit=1)[0].lower()
+    if first.startswith("graphql"):
+        return "the graphql endpoint is refused (always POST; can carry mutations)"
+    if ".." in ep.split("?")[0].split("/"):
+        return f"endpoint {ep!r} may not contain '..'"
+    return None
+
+
+def _header_problem(h: str) -> str | None:
+    name, sep, _ = h.partition(":")
+    if not sep or name.strip().lower() not in HEADERS_OK:
+        return f"header {h!r} refused (only Accept and X-GitHub-Api-Version)"
+    return None
+
+
+def check(argv: list[str]) -> str | None:
+    """None if argv (the arguments after `gh`) is an allowed read-only call, else the reason."""
+    key = next((k for k in COMMANDS if tuple(argv[:len(k)]) == k), None)
+    if key is None:
+        allowed = ", ".join("gh " + " ".join(k) for k in COMMANDS)
+        return f"only these read-only commands are allowed: {allowed}"
+    spec, rest, args, i = COMMANDS[key], argv[len(key):], [], 0
+    while i < len(rest):
+        a = rest[i]
+        if a == "--":
+            return "'--' is refused"
+        if a.startswith("--"):
+            name, eq, val = a.partition("=")
+            kind = spec["flags"].get(name)
+            if kind is None:
+                return f"flag {name!r} is not allowed for gh {' '.join(key)}"
+            if kind == V and not eq:
+                i += 1
+                if i >= len(rest):
+                    return f"flag {name!r} needs a value"
+                val = rest[i]
+            elif kind == B and eq and val not in ("true", "false"):
+                return f"flag {name!r} takes no value"
+        elif a.startswith("-") and len(a) > 1:
+            name, attached = a[:2], a[2:]
+            kind = spec["flags"].get(name)
+            if kind is None:
+                return f"flag {name!r} is not allowed for gh {' '.join(key)}"
+            if kind == B:
+                if attached:
+                    return f"combined short flags ({a!r}) are refused; pass each flag separately"
+                val = ""
+            elif attached:
+                val = attached[1:] if attached.startswith("=") else attached
+            else:
+                i += 1
+                if i >= len(rest):
+                    return f"flag {name!r} needs a value"
+                val = rest[i]
+        else:
+            args.append(a)
+            i += 1
+            continue
+        if name in ("-H", "--header"):
+            problem = _header_problem(val)
+            if problem:
+                return problem
+        i += 1
+    if spec["max_args"] is not None and len(args) > spec["max_args"]:
+        return f"gh {' '.join(key)} takes at most {spec['max_args']} argument(s)"
+    if len(args) < spec.get("min_args", 0):
+        return f"gh {' '.join(key)} needs an endpoint"
+    if key == ("api",):
+        return _endpoint_problem(args[0])
+    return None
+
+
+def real_gh() -> str | None:
+    return next((p for p in REAL_GH if os.path.isfile(p) and os.access(p, os.X_OK)), None)
+
+
+def main(argv: list[str]) -> int:
+    problem = check(argv)
+    if problem:
+        sys.stderr.write(f"echo-gh-readonly: refused: {problem}. This profile is read-only; "
+                         "don't work around this. If you need more, report it as blocked.\n")
+        return 126
+    gh = real_gh()
+    if not gh:
+        sys.stderr.write("echo-gh-readonly: gh is not installed in a known location\n")
+        return 127
+    env = minimal_env(os.environ)
+    os.execve(gh, [gh, *argv], env)
+    return 0  # not reached
+
+
+def minimal_env(environ) -> dict:
+    """Only what gh needs. No tokens: gh reads its own login from the keychain, and
+    --jq '$ENV' would otherwise print whatever secrets the environment holds. No
+    GH_HOST/GH_DEBUG/pager/browser overrides either."""
+    env = {k: environ[k] for k in KEEP_ENV if k in environ}
+    env.update({"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+                "GH_PROMPT_DISABLED": "1", "GH_PAGER": "cat", "GH_NO_UPDATE_NOTIFIER": "1",
+                "GH_BROWSER": "false", "BROWSER": "false", "NO_COLOR": "1"})
+    return env
+
+
+KEEP_ENV = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR",
+            "XDG_CONFIG_HOME", "GH_CONFIG_DIR")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

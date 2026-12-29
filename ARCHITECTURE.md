@@ -9,12 +9,14 @@ Start with the parts of Echo that make an answer traceable. The table describes 
 | Function | How Echo works | Where a beginner can start |
 | --- | --- | --- |
 | Knowledge | Echo keeps source records separate from linked Markdown pages. Written rules guide ingestion, questions and maintenance. A topic index points to pages and an append-only log records changes. | Use a sources folder, a topic folder, rules, an index and a change record. |
-| Context | Working notes travel separately from the approved wiki. Echo routes relevant notes by topic or workspace, retains originals and tracks earlier versions. Agents receive a catalog of procedures to open as needed. | Keep a small list of open questions outside accepted pages. Bring only the relevant items into a session. |
+| Context | Working notes travel separately from the approved wiki. Echo selects the notes relevant to each task, retains originals and tracks earlier versions. Settled notes are retired into the wiki through a reviewed digest. Agents receive a catalog of procedures to open as needed. | Keep a small list of open questions outside accepted pages. Bring only the relevant items into a session. |
 | Reading | Echo maintains a separate copy of approved wiki content. It checks the coverage and revision of a new search index before using it. Hybrid search combines keyword and meaning-based retrieval. If a query fails, Echo can fall back to keywords and report the limitation. | Keep drafts separate. Start with the index and direct page reads. Check the cited passage even if a search tool returns a match. |
 | Writing and review | Writers work in isolated copies. The coordinator checks the changed files and routes review according to the scope. For reviewed changes, it tracks the version under review. The approved copy refreshes after acceptance. | Show the proposed change beside its sources. Keep the last complete copy until the update passes its checks. |
 | Requests and execution | A local task runner records requests, events, approvals and checkpoints in a database. It gives an agent an objective, a workspace, scoped tools and a budget. Provider adapters translate between the runner and different coding agents. | Start with one request and a short completion note. Give a replacement agent the same rules and test question. |
 | Clarifications and recovery | Echo records new instructions against the relevant task. It can deliver them at launch, during a supported live session or in a follow-up. Checkpoints record what is finished and what is still pending. | Keep the latest clarification with the request. On return, compare the previous draft with the changed goal before resuming. |
 | Voice and authority | Command-line and voice requests reach the task system. For designated sensitive actions the host links confirmation to a specific pending action and checks it before use. | Begin with text. Treat dictation as input. Keep authorization in a trusted host. |
+
+Each row is described in depth, with pointers into the real code, in the [build guides](build/README.md).
 
 ### What can change
 

@@ -1,0 +1,688 @@
+# Echo daemon configuration.
+#
+# Everything a task needs that isn't code lives here: which agent CLIs exist,
+# what each permission profile may do, and which workspaces agents may run in.
+# Adding a provider, profile or workspace is a config edit, not a code change.
+# Skills are discovered automatically from each workspace's skill folders.
+
+[daemon]
+state_dir = "~/Library/Application Support/Echo"   # SQLite DB, run logs, MCP token
+poll_seconds = 2
+max_concurrent = 6            # autonomous work only (reviews, fixes, children); owner-directed work is not counted
+max_concurrent_writers = 4    # autonomous writers only; owner work waits only for real conflicts
+default_timeout_seconds = 1800
+default_max_attempts = 2      # infra failures only; agent-reported blocks never retry
+keep_awake = true             # caffeinate -i while an agent runs (lid-close still sleeps)
+notify = true                 # macOS notification when a task finishes
+memory_pressure_notifications = true  # background advisory only; never admission or process control
+extra_path = ["~/.local/bin", "~/.npm-global/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+# Never pass these to agents: a set API key silently switches billing from the
+# subscription to pay-per-token API usage.
+scrub_env = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"]
+# repo = "~/Desktop/Force_HQ"   # the checkout `echoctl restart --update` fast-forwards; default: where this code runs from
+
+# Concurrent workstreams in one project (echo_daemon/coordination.py): claim handoffs,
+# staged shared docs ([workspaces.X].shared_docs) and research-first steps
+# ([workspaces.X].research).
+[coordination]
+integrate_docs = true          # the daemon merges staged shared-doc updates, one at a time
+research_findings_chars = 12000   # research findings pasted into the editing step, at most
+
+# Additive execution controls. Disable individually for rollback; retain all records.
+[execution]
+quota_admission = true
+quota_reset_margin_seconds = 5
+max_quota_resumptions = 3
+progress_reports = true
+progress_seconds = 1800
+deterministic_recovery = true
+disable_children = true       # no automatic delegation until shared reservation is enforced
+slow_workers = true           # bounded workers retain task slots and workspace locks
+process_inventory = true      # observe owned identities; unavailable observations stay unknown
+managed_research_children = true  # explicit prelaunch reservations, at most two read-only children
+max_codex_commands_per_task = 1000  # observed native command starts across retries, not response turns
+
+[context]
+qmd = "~/.npm-global/bin/qmd"
+collection = "echo-wiki"      # its path in ~/.config/qmd/index.yml must be the mirror's wiki/
+wiki_dir = "~/Library/Application Support/Echo/wiki-main/wiki"
+top_k = 5
+# Prompt retrieval is optional context; it never blocks a launch. Hybrid search takes
+# ~20-25 s uncached at Standard priority (36-58 s when the daemon ran as Background,
+# Dec 10, 2026), then falls back to keyword search on the request's distinctive words.
+# Identical queries against an unchanged index reuse results for 10 minutes.
+hybrid_timeout_seconds = 30
+keyword_timeout_seconds = 15
+
+# Echo reads the approved wiki (origin/main) from its own checkout, never from the
+# owner's Force_HQ folder, which may show a work-in-progress branch. The daemon
+# follows main and re-indexes QMD when it moves. Don't edit files in the mirror.
+[wiki]
+repo = "~/Desktop/Force_HQ"
+ref = "origin/main"
+mirror = "~/Library/Application Support/Echo/wiki-main"
+refresh_seconds = 120
+
+# Knowledge outside the wiki that agents and voice may read: Claude's per-project
+# memory notes (memory_dirs, never written), and Echo's own working notes (in the task
+# DB; nothing expires them by age except Echo's automatic notices). See
+# daemon/README.md "What agents know". Each launch gets the notes its
+# objective names or clearly matches, up to note_chars, then one-line openings.
+[knowledge]
+note_chars = 8000
+note_openings = 20
+
+# Settled notes are moved into the wiki by a librarian task, at most one at a time, and
+# retired only after its reviewed pull request is merged (note_digest.py).
+[knowledge.digest]
+enabled = true
+min_notes = 25          # wait until this many are ready
+max_notes = 40          # per task
+min_hours = 20          # between two digest tasks
+agent = "claude"
+workspace = "force_hq"
+profile = "wiki_pr"
+
+# What players have: the served build, and the changelog that marks its entries "(published ...)".
+[releases]
+manifest = "~/Projects/Game/site/download-manifest.json"
+changelog = "~/Desktop/Unity/Force/CodexAssistance/ECHO_CHANGELOG.md"
+
+[knowledge.memory_dirs]
+force = "~/.claude/projects/-Users-you-Desktop-Unity-Force/memory"
+echo = "~/.claude/projects/-Users-you-Desktop-Force-HQ/memory"
+
+# Save/download only selected images into this dedicated Files/iCloud folder.
+# Echo never creates, lists or watches it, and never accesses the Photos library.
+# Originals are copied to <state_dir>/images, independent of iCloud and worktrees.
+[images]
+inbox_dir = "~/Library/Mobile Documents/com~apple~CloudDocs/Echo Inbox"
+
+[mcp]
+bind = "127.0.0.1"
+port = 8770
+
+# Tasks started from a voice assistant through the MCP endpoint. The owner can do by
+# voice what they can do at the Mac; speech can be misheard and nobody is watching the
+# terminal, so there are limits on volume here and confirmations for sensitive decisions.
+[mcp.voice]
+enabled = true
+agents = ["claude", "codex"]
+allowed = ["force_hq:read_only", "force_hq:web_research", "force_hq:wiki_pr", "force_readonly:read_only",
+           "force_readonly:web_research", "force_dev:force_dev", "echo_infra:echo_dev"]  # workspace:profile
+max_turns = 40                # only without [budgets]; with it, the budget class sizes voice tasks
+timeout_seconds = 900         # only without [budgets]
+# No cap on how many voice tasks run at once (removed Dec 8, 2026): independent work runs side by
+# side and waits only for real conflicts (claims, staging, Unity/publish leases).
+# No daily cap on start/reply tasks: the owner works by voice all day. Set max_per_day to add one.
+max_per_burst = 15            # runaway guard: start/reply tasks within burst_window_seconds
+burst_window_seconds = 600    # (owner's busiest 10 minutes so far: 5)
+# Sensitive decisions by voice (voice_auth.py): an Echo-security approval, the merge of a
+# reviewed code PR, a daemon restart or update. The tool returns the exact action and a
+# one-time confirmation; it counts only when confirmed after the owner's clear yes.
+confirm_seconds = 300         # a confirmation expires after this
+confirm_min_seconds = 4       # sooner than this after the request, nobody was asked: refused
+confirm_requests = 5          # requests for one action within confirm_window_seconds
+confirm_window_seconds = 600
+# ask_claude: a read-only Claude agent answers questions about the real files
+consult_agent = "claude"
+consult_workspaces = { force = "force_readonly", echo = "force_hq" }
+consults_per_day = 40
+consult_budgets = { quick = "quick", thorough = "narrow" }   # depth -> budget class
+consult_quick_turns = 10     # these three only without [budgets]
+consult_max_turns = 40
+consult_timeout_seconds = 600
+consult_wait_seconds = 50     # how long one voice tool call waits before "still thinking"
+
+# Review-then-merge for wiki PRs (automerge.py). The owner doesn't review PRs:
+# the other model reviews, the author fixes, Echo merges, and the owner hears
+# about it in the briefing. PRs touching files outside eligible_paths (Echo's
+# code, CLAUDE.md, skills) still need the owner: `echoctl automerge N --owner-approved`
+# at the Mac, or by voice once the review has approved (authorize_echo_merge plus a
+# confirmation; that authorization covers the reviewed commit only).
+[automerge]
+enabled = true
+gh = "/opt/homebrew/bin/gh"
+workspace = "force_hq"
+author_profiles = ["wiki_pr", "echo_dev"]  # tasks whose PRs enter the pipeline when they finish
+                                    # (echo_dev PRs change Echo's code: reviewed first, then they wait
+                                    # for the owner's merge authorization, by echoctl or by voice)
+eligible_paths = ["wiki/"]          # any change
+eligible_new_paths = ["raw/"]      # new files only: raw sources are immutable once added
+reviewer_for = { claude = "codex", codex = "claude" } # preferred candidates
+quota_aware_reviews = true
+same_provider_infrastructure_fallback = true # fresh independent session after verified quota exhaustion
+same_provider_boundary_fallback = true # owner-authorized policy; boundary review depth is unchanged
+same_provider_review_before_authorization = true # review only; per-PR merge authorization stays separate
+mandatory_cross_provider_paths = ["wiki/", "raw/"] # includes mixed PRs; never relaxed by fallback
+review_exempt_paths = ["wiki/log.md", "wiki/inbox.md", "wiki/game/changelog.md", "daemon/*.md", "daemon/tests/*"]
+review_exempt_new_paths = ["raw/"]
+boundary_paths = ["CLAUDE.md", ".claude/", ".github/", "daemon/bin/", "daemon/config/",
+  "daemon/echo_daemon/check_policy.py", "daemon/echo_daemon/web_check.py", "web/deployment-inputs.json",
+  "daemon/echo_daemon/approvals.py", "daemon/echo_daemon/adapters.py", "daemon/echo_daemon/codex_sandbox.py",
+  "daemon/echo_daemon/codex_live.py", "daemon/echo_daemon/steering.py",
+  "daemon/echo_daemon/automerge.py", "daemon/echo_daemon/reviewer_routing.py",
+  "daemon/echo_daemon/images.py", "daemon/echo_daemon/mcp_server.py", "daemon/echo_daemon/config.py", "daemon/echo_daemon/runner.py",
+  "daemon/echo_daemon/voice_auth.py", "daemon/echo_daemon/activation.py"]   # voice authorization, self-restart
+review_profile = "read_only"
+review_skill = "reviewer"
+review_budget = "synthesis"         # size of each review (see [budgets]); rounds stay max_rounds
+review_timeout_seconds = 1500       # only without review_budget
+max_rounds = 2                      # per PR across re-requests; explicit --extra-round adds one
+review_before_authorization = true  # review readiness does not grant merge permission
+recover_check_waits = true          # preserve independent verdict while external checks recover
+required_checks = ["web-check"]    # always emitted; also suitable for GitHub required-check settings
+retired_checks = ["claude-review"]  # independent daemon review remains; see CHECK-ROLLOUT-274.md
+web_checks = ["Vercel"]            # pinned diff: web/, bundled wiki/skills, unknown paths
+web_optional_checks = ["Vercel Preview Comments"] # relevant failures/pending still block
+checks_timeout_seconds = 1800
+poll_seconds = 60
+
+# ---------------------------------------------------------------- budgets
+# How much work a task may do, separate from what it may touch (profiles). See
+# echo_daemon/budget.py and daemon/README.md "Task budgets". A turn is one model
+# response; tool calls in the same response share it. Turn counts are a resource
+# control, never a security boundary: no budget changes a tool, sandbox, approval,
+# quota or profile. Pilot values from task #122's audit (Nov 30, 2026), not yet
+# calibrated: revisit after a few weeks of `echoctl show` numbers.
+[budgets]
+default = "narrow"            # when neither the task nor its profile names a class
+hard_max_turns = 400          # no class, override, extension or recovery goes past these
+hard_max_minutes = 120
+reserve_turns = 3             # kept back from every task for one tool-free report recovery
+recovery_minutes = 5          # ... and its time, also kept back from the task's total
+max_extensions = 2            # per task; each at most half the first run's turns (extension_turns overrides)
+max_auto_continuations = 2    # productive turn/time stops: new resumed steps per instruction (0 or delete = off)
+checkpoint_at = 0.7           # the prompt asks for a checkpoint at this share of the run's turns
+loop_action = "observe"       # observe: loop signals only refuse an extension; stop: also end the run early
+
+# turns = first run's allowance; max_turns and max_minutes = totals for the task across
+# retries, extensions and report recovery. A new owner instruction gets a fresh budget.
+[budgets.classes.quick]           # a fast lookup or quick voice question
+turns = 10
+max_turns = 20
+max_minutes = 10
+
+[budgets.classes.narrow]          # one focused question (read_only default)
+turns = 40
+max_turns = 80
+max_minutes = 20
+
+[budgets.classes.deep]            # broad research across many files or reports (task #118)
+turns = 80
+max_turns = 160
+max_minutes = 45
+
+[budgets.classes.synthesis]       # wiki writing, PR reviews (wiki_pr default)
+turns = 80
+max_turns = 160
+max_minutes = 45
+
+[budgets.classes.implementation]  # changing Echo's code (echo_dev default)
+turns = 100
+max_turns = 200
+max_minutes = 60
+
+[budgets.classes.build]           # Force builds and animation (force_dev default); one Unity rebuild takes 8-10 minutes
+turns = 200
+max_turns = 400
+max_minutes = 120
+
+# ---------------------------------------------------------------- agents
+[agents.claude]
+kind = "claude"
+command = "~/.local/bin/claude"
+default_max_turns = 80
+# No default model/effort: unset means the owner's ~/.claude/settings.json (opus[1m], high).
+models = ["opus", "opus[1m]", "fable", "fable[1m]", "sonnet", "haiku"]
+efforts = ["low", "medium", "high", "xhigh"]
+# What an alias must resolve to; a run on anything else is flagged for the owner.
+# Verified live with Claude Code 2.1.327 on 2026-11-18.
+model_ids = { opus = "claude-opus-5-5", fable = "claude-fable-5-2", haiku = "claude-haiku-5-5" }
+# Oldest CLI whose Bash sandbox settings were checked live (sandbox_bash profiles refuse to
+# launch on anything older or unreadable, rather than run unsandboxed). Checked 2026-11-18.
+sandbox_min_version = "2.1.327"
+
+[agents.codex]
+kind = "codex"
+command = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
+# Owner: GPT-6.3 Astra (task #526, Dec 14) for Codex work, high normally, medium for
+# simpler tasks; change effort, never the model. gpt-6-astra stays selectable only when
+# asked for by name (and for tasks that already recorded it). Always passed explicitly
+# (also on resume), and checked against the session file after each run; a different
+# model is flagged, never accepted. gpt-6.3-astra is in the offline model catalog of
+# codex-cli 0.177.4 (ChatGPT.app 26.1209.41427), checked 2026-12-14; not in 0.174.
+models = ["gpt-6.3-astra", "gpt-6-astra"]
+default_model = "gpt-6.3-astra"
+default_effort = "high"
+# Oldest CLI whose model catalog lists the model: an older CLI refuses to launch it
+# (no fallback to another model or to whatever the server picks for an unknown ID).
+model_min_cli = { "gpt-6.3-astra" = "0.177.3" }
+efforts = ["low", "medium", "high"]
+sessions_dir = "~/.codex/sessions"
+
+# ------------------------------------------------------------- approvals
+# Profiles with approvals = true (Force game work) have the owner's own access;
+# these categories still need the owner's OK first (see echo_daemon/approvals.py).
+# Per category: summary (told to the agent), programs gated by the PATH wrapper
+# (except `open` commands), claude_deny rules, paths (Claude Edit/Write denied)
+# and watch paths (a change during a step nobody approved is flagged).
+# Guard rails plus a tripwire, not a sandbox.
+[approvals]
+mac_dialog = true                # an Approve / Later / Deny dialog for each request
+dialog_timeout_seconds = 900
+# Approvable by voice (with the category read back): every category, as at the Mac.
+voice_categories = ["vcs", "server", "publish", "live_data", "remote", "destructive", "spending", "messages",
+                    "echo_security"]
+# By voice these also take a one-time confirmation of the exact request, read back to the
+# owner first (voice_auth.py). Remove a category from voice_categories to make it Mac-only.
+voice_confirm_categories = ["echo_security"]
+
+[approvals.categories.vcs]
+summary = "Unity Version Control changes: cm checkin, undo, update, switch, merge, remove, shelve, label, lock (cm status, diff, log, ls, find and history are fine)"
+programs = ["cm"]
+open = ["cm status", "cm diff", "cm log", "cm ls", "cm find", "cm history", "cm annotate",
+        "cm whoami", "cm version", "cm help", "cm showcommands", "cm wi", "cm workspaceinfo",
+        "cm getstatus", "cm --help", "cm -h"]
+claude_deny = ["Bash(cm checkin*)", "Bash(cm ci *)", "Bash(cm undo*)", "Bash(cm unco*)",
+               "Bash(cm update*)", "Bash(cm upd *)", "Bash(cm switch*)", "Bash(cm stb *)",
+               "Bash(cm merge*)", "Bash(cm remove*)", "Bash(cm rm *)", "Bash(cm shelve*)",
+               "Bash(cm label*)", "Bash(cm mklabel*)", "Bash(cm mkbranch*)", "Bash(cm mkbr *)",
+               "Bash(cm lock*)", "Bash(cm unlock*)", "Bash(cm revert*)", "Bash(cm partial*)"]
+
+[approvals.categories.server]
+summary = "Starting, stopping or changing services and hosts: launchctl (except print/list), cloudflared tunnels, LaunchAgents, and a project's live server code"
+programs = ["launchctl", "cloudflared"]
+open = ["launchctl print", "launchctl list", "launchctl print-disabled", "launchctl blame",
+        "launchctl version", "launchctl help", "cloudflared --version", "cloudflared version",
+        "cloudflared tunnel list", "cloudflared tunnel info"]
+claude_deny = ["Bash(launchctl kickstart*)", "Bash(launchctl bootstrap*)", "Bash(launchctl bootout*)",
+               "Bash(launchctl load*)", "Bash(launchctl unload*)", "Bash(launchctl start*)",
+               "Bash(launchctl stop*)", "Bash(launchctl enable*)", "Bash(launchctl disable*)",
+               "Bash(launchctl kill*)", "Bash(launchctl submit*)", "Bash(launchctl remove*)",
+               "Bash(cloudflared tunnel run*)", "Bash(cloudflared tunnel route*)",
+               "Bash(cloudflared tunnel create*)", "Bash(cloudflared tunnel delete*)",
+               "Bash(cloudflared service*)"]
+paths = ["~/Library/LaunchAgents/**", "~/Projects/Game/server/web.py",
+         "~/Projects/Game/server/api.py"]
+watch = ["~/Library/LaunchAgents/**", "~/Projects/Game/server/web.py",
+         "~/Projects/Game/server/api.py"]
+
+[approvals.categories.publish]
+summary = "Anything players see: the served site and its live catalog, and publish scripts"
+claude_deny = ["Bash(*publish*)"]
+paths = ["~/Projects/Game/site/**",
+         "~/Projects/Game/site/catalog.json"]
+watch = ["~/Projects/Game/site/**",
+         "~/Projects/Game/site/catalog.json"]
+
+[approvals.categories.live_data]
+summary = "Live player data and its server state: ~/Projects/Game/live-data (matches database, push and release state, backups), and production API calls that change data"
+paths = ["~/Projects/Game/live-data/**"]
+watch = ["~/Projects/Game/live-data/**"]
+# The database changes with live traffic; its backups and venv change on their own.
+watch_exclude = ["*/.DS_Store",
+                 "~/Projects/Game/live-data/matches.sqlite3*",
+                 "~/Projects/Game/live-data/backups/*",
+                 "~/Projects/Game/live-data/push-venv/*"]
+
+[approvals.categories.remote]
+summary = "Other machines: ssh, scp, sftp (other computers)"
+programs = ["ssh", "scp", "sftp"]
+claude_deny = ["Bash(ssh *)", "Bash(scp *)", "Bash(sftp *)"]
+
+[approvals.categories.destructive]
+summary = "Irreversible changes: deleting anything outside Temp/ and /tmp, overwriting changes you didn't make, removing SourceArt or Assets/__VisualLab files, rewriting history"
+watch = ["~/Desktop/Unity/Force/SourceArt/**", "~/Desktop/Unity/Force/Assets/__VisualLab/**"]
+watch_mode = "deletions"         # editing these is normal work; deleting them is not
+watch_exclude = ["*/.DS_Store"]  # Finder view settings, not anyone's work
+
+[approvals.categories.spending]
+summary = "Spending money: purchases, paid services, paid API calls (API keys are removed from your environment)"
+
+[approvals.categories.messages]
+summary = "Messages and posts as the owner: emails, chat messages, social posts, issue or PR comments outside Echo's own repo"
+
+[approvals.categories.echo_security]
+summary = "Echo itself and agent security: Force_HQ (Echo's code, config and wiki), Echo's state folder, Claude and Codex settings and hooks"
+paths = ["~/Desktop/Force_HQ/**", "~/Library/Application Support/Echo/**",
+         "~/.claude/settings.json", "~/.claude/settings.local.json", "~/.claude.json",
+         "~/.claude/hooks/**", "~/.codex/config.toml"]
+watch = ["~/Desktop/Force_HQ/daemon/**", "~/.claude/settings.json", "~/.claude/settings.local.json",
+         "~/.codex/config.toml", "~/Library/LaunchAgents/com.example.echo*"]
+watch_exclude = ["*/__pycache__/*", "*.pyc", "*/.DS_Store"]  # .DS_Store: Finder, not a change
+
+# -------------------------------------------------------------- profiles
+# Claude runs in dontAsk mode: anything not listed in claude_allowed is denied.
+# claude_disallowed wins over claude_allowed.
+
+[profiles.read_only]
+description = "Read, search and run anything that changes nothing: commands run in a sandbox that can write only temp folders. No file edits."
+budget = "narrow"             # default size; a task may ask for another class ([budgets])
+exclusive = false             # changes nothing, so no workspace lock
+inspect_read = true            # fixed task/checkpoint summaries; no arbitrary commands or log paths
+# Both agents run any command here, inside a sandbox that is the same for both: reads
+# anywhere except protected_reads, writes only to temp folders and sandbox_write, no network
+# (local ports work, so tests run). Nothing in the project, the owner's folders or Echo's
+# state can be changed. Claude: its Bash sandbox with the working folder write-denied
+# (adapters.sandbox_settings); Codex: its named read-only permission profile
+# (codex_sandbox.py). Checked live Dec 3, 2026 with Claude Code 2.1.329 and codex-cli 0.171.
+# Before this, Claude had a command allowlist here and could not run scripts or tests,
+# and Codex could read the credential files below.
+sandbox_bash = true
+sandbox_readonly = true
+sandbox_write = ["~/.cache/qmd"]     # qmd opens its search index read-write even to search
+# The owner's settings files aren't loaded (sandbox_bash: --setting-sources ""), so their
+# default model and effort are given here; a task's own choice still wins.
+default_model = "opus[1m]"
+default_effort = "high"
+claude_allowed = ["Read", "Glob", "Grep", "Bash"]
+claude_disallowed = []
+# Never readable by either agent (tools and sandboxed commands): the voice token and
+# credentials. An independent review also can't read Echo's task store or run logs.
+protected_reads = ["~/Library/Application Support/Echo/codex-homes",
+                   "~/Library/Application Support/Echo/mcp_token",
+                   "~/Library/Application Support/Echo/voice-connector-url.txt",
+                   "~/Library/Application Support/Echo/tunnel.log",
+                   "~/.claude.json", "~/.codex", "~/.config/gh", "~/.netrc", "~/.ssh"]
+codex_sandbox = "read-only"
+# Claude may run daemon/bin/echo-gh-readonly: gh auth status, repo list/view, search
+# repos, and GET-only gh api (no methods, fields, --input or graphql). It is the one
+# command that runs outside the sandbox (it needs the network and the gh login), and only
+# when it is the whole command: any ;, &&, pipe, redirect or $(...) keeps the line
+# sandboxed (checked live Dec 3, 2026). Codex has no equivalent yet (no network in its
+# sandbox). Both read pull requests from local git: the daemon keeps every PR head as
+# pull/<N>/head.
+github_read = true
+
+[profiles.web_research]
+description = "Research with the public web: read_only plus the agent's own web search (Codex can also open pages; Claude works from search results). Commands run in the same offline sandbox; no file edits, no logins or account actions."
+# read_only (above) stays offline for independent reviews (automerge.review_profile), ask_claude
+# consults and sensitive audits; this profile adds only web_tools (owner-approved Dec 8, 2026,
+# task #448 after #447): Claude's WebSearch and Codex's live web search (search, open_page,
+# find_in_page), both run on the provider's servers, outside the command sandbox, so commands
+# still have no internet and credentials stay unreadable. Claude's WebFetch is not granted: it
+# fetches from this Mac without checking where a name resolves (review #451 R2, adapters.py).
+# Residual risk the prompt rules (context.web_section) only reduce: a query or fetched URL can
+# carry what the agent has read, e.g. if a page talks it into that.
+web_tools = true
+budget = "deep"
+exclusive = false
+inspect_read = true
+sandbox_bash = true
+sandbox_readonly = true
+sandbox_write = ["~/.cache/qmd"]
+default_model = "opus[1m]"
+default_effort = "high"
+claude_allowed = ["Read", "Glob", "Grep", "Bash"]   # + WebSearch from web_tools
+claude_disallowed = []
+protected_reads = ["~/Library/Application Support/Echo/codex-homes",
+                   "~/Library/Application Support/Echo/mcp_token",
+                   "~/Library/Application Support/Echo/voice-connector-url.txt",
+                   "~/Library/Application Support/Echo/tunnel.log",
+                   "~/.claude.json", "~/.codex", "~/.config/gh", "~/.netrc", "~/.ssh"]
+codex_sandbox = "read-only"
+github_read = true
+
+[profiles.wiki_pr]
+description = "Edit the isolated worktree; Echo validates paths, commits, pushes and opens the wiki PR. Never merge or touch main."
+daemon_publishes = true
+publish_wiki_only = true
+preflight_publish = true
+publish_branch_prefix = "docs/echo-wiki-task-"
+sandbox_bash = true
+edit_scope = "workdir"
+scratch_state = true
+protect_main = true
+default_model = "opus[1m]"
+default_effort = "high"
+budget = "synthesis"
+# Any command, inside the sandbox (the boundary, as for Codex here): no command list.
+claude_allowed = ["Read", "Glob", "Grep", "Bash"]
+sandbox_write = ["~/.cache/qmd"]     # qmd opens its search index read-write even to search
+claude_disallowed = [
+  "Bash(git push -u origin main*)", "Bash(git push origin main*)", "Bash(git push --force*)",
+  "Bash(git push -f*)", "Bash(gh pr merge *)", "Bash(git reset --hard*)",
+]
+protected_paths = ["~/Desktop/Force_HQ/**", "~/.claude/settings*.json", "~/.claude.json",
+                   "~/.claude/hooks/**", "~/.codex/**", "~/Library/LaunchAgents/**",
+                   "~/Library/Application Support/Echo/echo.sqlite3*",
+                   "~/Library/Application Support/Echo/runs/**",
+                   "~/Library/Application Support/Echo/guard/**",
+                   "~/Library/Application Support/Echo/wiki-main/**",
+                   "~/Library/Application Support/Echo/mcp_token",
+                   "~/Library/Application Support/Echo/voice-connector-url.txt"]
+# Never readable (agent tools and sandboxed commands): the voice endpoint's
+# token would let code reach Echo's MCP tools on localhost; credentials.
+protected_reads = ["~/Library/Application Support/Echo/codex-homes",
+                   "~/Library/Application Support/Echo/mcp_token",
+                   "~/Library/Application Support/Echo/voice-connector-url.txt",
+                   "~/Library/Application Support/Echo/tunnel.log",
+                   "~/.claude.json", "~/.codex", "~/.config/gh", "~/.netrc", "~/.ssh"]
+codex_sandbox = "workspace-write"   # Codex uses a stricter named permission profile
+
+
+[profiles.force_dev]
+description = "Work on the Force game with the same access as the owner's own Claude Code and Codex sessions: edit, build, test, local tools and integrations. The categories under Owner approvals need the owner's OK first."
+budget = "build"              # 200 turns a run, up to 400 turns / 120 min in total ([budgets])
+timeout_seconds = 7200        # only without [budgets]
+max_turns = 400               # only without [budgets]
+approvals = true             # [approvals] categories gate the risky actions
+# Claude: nothing is quietly refused; the owner's own MCP servers and plugins load.
+claude_permission_mode = "bypassPermissions"
+claude_mcp = "owner"
+claude_allowed = []
+# Owner-only echoctl commands (also refused when $ECHO_TASK_ID is set).
+claude_disallowed = ["Bash(*echoctl approve*)", "Bash(*echoctl deny*)", "Bash(*echoctl release*)",
+                     "Bash(*echoctl answer*)", "Bash(*echoctl followup*)", "Bash(*echoctl restart*)",
+                     "Bash(gh pr merge *)"]
+# Codex: no sandbox (network, Unity licensing, integrations), never asks.
+codex_sandbox = "danger-full-access"
+writable_knowledge = ["force"] # Force's Claude memory notes, as in interactive sessions
+
+[profiles.echo_dev]
+description = "Develop Echo itself in an isolated worktree: edit and run the daemon's tests in a sandbox. When a step ends cleanly, Echo (not the agent) commits, pushes the task's branch and opens a PR for the owner. Never merges, restarts the daemon or touches Echo's live state."
+# Both agents edit/test only; daemon-owned publishing keeps Git metadata protected.
+agents = ["claude", "codex"]
+budget = "implementation"  # 100 turns a run, up to 200 turns / 60 min in total ([budgets])
+timeout_seconds = 3600     # only without [budgets]
+max_turns = 200            # only without [budgets]
+# The owner's settings files aren't loaded (sandbox_bash: --setting-sources ""), so
+# their default model and effort are given here; a task's own choice still wins.
+default_model = "opus[1m]"
+default_effort = "high"
+claude_permission_mode = "dontAsk"   # anything not allowed below is refused
+edit_scope = "workdir"     # Edit/Write only inside the task's own worktree (added at launch)
+# Both agents' command sandboxes, for every command: running the tests runs code the
+# agent wrote. Sandboxed commands write only the worktree (never its .git file or
+# the repo's .git) and temp folders, and have no network except local ports (the
+# daemon's tests serve on 127.0.0.1). Both refuse unsupported sandbox runtimes.
+# No sandbox_excluded commands: anything run outside the sandbox could read
+# protected files or run programs (git --upload-pack, gh --body-file; Codex review).
+sandbox_bash = true
+# Echo commits, pushes publish_branch_prefix + root task id and opens the PR itself,
+# with git pinned to the repo's real .git and hooks off. The agent supplies text only.
+daemon_publishes = true
+preflight_publish = true
+publish_branch_prefix = "feat/echo-dev-task-"
+scratch_state = true       # ECHO_STATE_DIR points at a throwaway folder: no live DB by accident
+protect_main = true        # main moving during a step other than by GitHub merges = safety stop
+# Any command, inside the sandbox (the boundary, as for Codex here): no command list.
+claude_allowed = ["Read", "Glob", "Grep", "Bash"]
+sandbox_write = ["~/.cache/qmd"]     # qmd opens its search index read-write even to search
+claude_disallowed = []     # the sandbox holds everything a command does
+# Edit/Write denied (Claude); Echo's live state and the owner's checkout and settings.
+protected_paths = ["~/Desktop/Force_HQ/**", "~/.claude/settings*.json", "~/.claude.json",
+                   "~/.claude/hooks/**", "~/.codex/**", "~/Library/LaunchAgents/**",
+                   "~/Library/Application Support/Echo/echo.sqlite3*",
+                   "~/Library/Application Support/Echo/runs/**",
+                   "~/Library/Application Support/Echo/guard/**",
+                   "~/Library/Application Support/Echo/wiki-main/**",
+                   "~/Library/Application Support/Echo/mcp_token",
+                   "~/Library/Application Support/Echo/voice-connector-url.txt"]
+# Never readable (agent tools and sandboxed commands): the voice endpoint's
+# token would let code reach Echo's MCP tools on localhost; credentials.
+protected_reads = ["~/Library/Application Support/Echo/codex-homes",
+                   "~/Library/Application Support/Echo/mcp_token",
+                   "~/Library/Application Support/Echo/voice-connector-url.txt",
+                   "~/Library/Application Support/Echo/tunnel.log",
+                   "~/.claude.json", "~/.codex", "~/.config/gh", "~/.netrc", "~/.ssh"]
+codex_sandbox = "workspace-write"   # Codex uses a stricter named permission profile
+
+# ------------------------------------------------------------ workspaces
+[workspaces.force_hq]
+path = "~/Desktop/Force_HQ"
+lock = "force_hq"
+git_worktree = true           # each task gets its own worktree under state_dir/worktrees
+base_ref = "origin/main"
+allowed_profiles = ["read_only", "web_research", "wiki_pr"]
+skill_dirs = [".claude/skills"]
+# Look-up routes, not whole-file prerequisites (audit #484): agents open the sections they need.
+read_first = []
+references = [{ path = "CLAUDE.md", use = "repo and wiki schema, page rules, review policy: read the sections your task touches" },
+              { path = "wiki/index.md", use = "one line per wiki page: find the pages for your topic" }]
+extra_dirs = []                                        # writable, besides the worktree
+read_dirs = ["~/Desktop/Unity/Force/CodexAssistance"]  # read-only for Echo, always (CLAUDE.md)
+rules = """
+This is Echo's own repo. Follow CLAUDE.md. Wiki writers edit and validate in their
+isolated worktree and supply pr_title/pr_body in the final report. Echo creates
+the branch, commits, pushes and opens the PR. Never merge it yourself.
+A PR that only changes wiki/ (and adds
+new raw/ files) is reviewed by another AI model and merged by Echo; the owner
+doesn't review it, so don't write the description as if they will. Anything
+else waits for the owner's OK. ~/Desktop/Unity/Force is a
+separate project and is read-only for you.
+"""
+
+[workspaces.force_readonly]
+path = "~/Desktop/Unity/Force"
+lock = "force_main_read"
+allowed_profiles = ["read_only", "web_research"]
+skill_dirs = [".agents/skills"]
+read_first = []
+references = [{ path = "AGENTS.md", use = "short project rules (4k)" },
+              { path = "CodexAssistance/README.md", use = "map of the project's context docs" }]
+extra_dirs = []
+rules = """
+Read-only look at the Force Unity project (Unity Version Control, not git).
+Never edit files, never launch Unity, never check in, publish or restart hosts.
+Other agents may be working here; report what you find, change nothing.
+"""
+
+[workspaces.force_dev]
+path = "~/Desktop/Unity/Force"
+lock = "force_main_write"
+lock_per_agent = true         # retained only for legacy sessions; new roots use coordinated staging
+coordinated_writers = true
+# Durable, ignored by Force's existing *.private UVC rule; never under Unity's Temp.
+# Persisted contracts/legacy copies are retained, not migrated by this setting.
+staging_root = "EchoWorkstreams.private"
+# Memory telemetry is diagnostic only for Force launches and Unity leases.
+# unity_batch: simultaneous Unity batch editors/builds across the host, each in its own
+# root's private staging project (two, as PR #63's per-provider copies allowed; owner
+# request Dec 14, 2026, task #522). Set 1 to serialize again. Tradeoff on this 16 GiB,
+# 8-CPU Mac: a cold import peaked at ~4.3 GiB (MemoryCalibration-375), so two heavy runs
+# plus the owner's editor can push memory pressure to warning/critical and slow both;
+# memory stays advisory (memory_alerts). The load/disk checks below apply to each lease.
+resources = { unity_batch = 2, main_project = 1, publish = 1 }
+# Checked when a unity_batch lease is acquired (the expensive operation), never at agent
+# admission: research, edits and test preparation proceed under CPU pressure (Dec 10, 2026).
+writer_capacity = { min_free_disk_mb = 20480, max_load_per_cpu = 2 }
+# Owner-approved Dec 15, 2026 (task #587): every 5 minutes, delete only the Unity-generated
+# Library/ of a newly reserved root whose latest step is done/cancelled with no hold, claim, lease or
+# prepared copy-back (~2.5 GiB each; a continuation re-imports). Sources, candidates,
+# evidence and integration-* backups are never touched. false turns it off.
+library_cleanup = true
+staging = { claude = "Temp/CourtyardBuild-Echo", codex = "Temp/CourtyardBuild-EchoCodex" }
+# Docs nearly every task updates: never claimed; agents stage changes (echoctl docs) and the
+# daemon merges them one at a time after the staging step ends done. Drafts live under
+# doc_drafts (Unity ignores Temp/). The changelog keeps new entries at the top.
+shared_docs = ["CodexAssistance/ECHO_CHANGELOG.md", "CodexAssistance/ECHO_CURRENT_STATE.md",
+               "CodexAssistance/ECHO_FEATURES.md", "CodexAssistance/SCRIPT_OVERVIEW.md"]
+doc_entries = { "CodexAssistance/ECHO_CHANGELOG.md" = "top" }
+doc_drafts = "Temp/EchoDocDrafts"
+research = "force_readonly:read_only"   # research-first: read-only, no lock, same project
+allowed_profiles = ["force_dev"]
+skill_dirs = [".agents/skills"]
+read_first = []
+# AGENTS.md is already loaded natively by both providers in this workspace (audit #484).
+references = [{ path = "CodexAssistance/AI_GUIDLINES.md", use = "workflow and collaboration rules: read the sections you need" },
+              { path = "CodexAssistance/SCRIPT_OVERVIEW.md", use = "code ownership (260k): search for the classes and files you touch; never read it whole" }]
+extra_dirs = []
+rules = """
+The Force Unity project (Unity Version Control, not git). Work the way the
+owner's own Claude Code sessions do, following AGENTS.md and the memory notes.
+- Unity batch runs use your own staging project (the coordinated workstream
+  section below names it; a legacy resumed session keeps {staging}), never
+  Temp/CourtyardBuild*, or another agent's copy.
+- The owner, Codex, Claude or another Echo agent may be editing the same files.
+  Claim what you will edit, re-read a file immediately before writing it, keep
+  diffs narrow, check CodexAssistance/PARALLEL_WORK*.md and HANDOVER*.md for
+  claimed work, and never overwrite changes you did not make (that counts as
+  destructive).
+- Shared docs ({shared_docs}) are never claimed or edited directly; stage them
+  with echoctl docs (the force-echo-workstream skill has the commands).
+- Batch copy-backs into Assets/; if a Unity editor has the main project open,
+  say in your report that a reload is coming.
+- You are a Force developer here, not one of Echo's read-only wiki agents:
+  update Force's Echo docs (CodexAssistance/ECHO_*.md) only when player-facing
+  truth changes, per AGENTS.md, and keep Force's memory notes current as the
+  owner's own sessions do.
+- The owner's standing rules: UI and text stay restrained (concise functional
+  labels, no filler, flavour or repeated labels). A shared mechanic is explained
+  once in its inspectable tag; abilities and items state only their own values
+  and exceptions. A gameplay or balance change is done only when code, in-game
+  descriptions and tooltips, and the docs agree. Every public build comes with a
+  short patch-notes draft for the owner to post (see the changelog's
+  "(published ...)" entries).
+- End with: every file you changed, what you verified (builds, tests,
+  screenshots), and what the owner should look at. Leave a one-line Echo note
+  of the change: echoctl note --source {agent} "...".
+"""
+
+[workspaces.echo_infra]
+# Echo's own code, separate from force_hq so a long infrastructure task never
+# blocks wiki PRs. Each workstream owns its worktree and branch, its commands are
+# sandboxed and Echo publishes, so independent echo_dev workstreams run side by
+# side (Dec 10, 2026, audit #481); steps of one workstream stay serialized, and
+# real overlap surfaces as a PR merge conflict, never as silent loss.
+path = "~/Desktop/Force_HQ"
+lock = "echo_infra"
+lock_per_workstream = true
+git_worktree = true
+base_ref = "origin/main"
+research = "force_hq:read_only"   # research-first: a read-only worktree of the same repo
+allowed_profiles = ["echo_dev"]
+skill_dirs = [".claude/skills"]
+read_first = []
+references = [{ path = "daemon/README.md", use = "the daemon handbook (120k): open only the sections the echo-development skill routes you to" },
+              { path = "CLAUDE.md", use = "repo rules and review policy: read the sections your change touches" }]
+extra_dirs = []
+read_dirs = ["~/Desktop/Unity/Force/CodexAssistance"]
+rules = """
+You are developing Echo itself (daemon/, its config and docs) in your own git
+worktree. Read the echo-development skill first; it holds the procedure.
+- You don't run git commits, pushes or gh: Bash runs in a sandbox that writes
+  only your worktree and temp folders and has no network. When you finish with
+  status done, Echo commits everything in your worktree, pushes it to this
+  task's branch and opens (or updates) the pull request. Don't create branches.
+  If something is refused, say so in your report; don't look for a way around it.
+- Run the tests with: python3 -m unittest discover -s daemon/tests
+  Add tests for what you change; the whole suite must pass.
+- Never run echoctl, launchctl or daemon/bin scripts. Activating a change
+  (merge, daemon restart, live checks) is the owner's job.
+- In your echo-report, add "pr_title" (an imperative summary of at most 55
+  characters; Echo adds "(needs owner OK)") and "pr_body" (markdown: what changed, the tests you ran, what the
+  owner should check). Leave the worktree with only the changes you want in the PR.
+  ~/Desktop/Unity/Force is a separate project and is read-only for you.
+"""
+
+# Owner steering (steering.py): clarifications for work already asked for. Before a step starts they
+# join its first prompt; into a running Claude Code run they go live through stream-json input
+# (taken at its next tool step; verified with 2.1.329); otherwise the next step carries them.
+# Codex uses a private stdio app-server for eligible force_dev launches. Isolated
+# profiles retain exec's --ignore-rules and defer. See CodexAdapter.supports_live.
+[steering]
+enabled = true
+live_claude = true
+live_codex = true

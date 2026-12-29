@@ -9,6 +9,7 @@ You can use this page by yourself or with a guide. Use one section at a time. Th
 | Improve an existing notebook | Reuse known choices. Open [upkeep](#upkeep) or the one section the person wants to change |
 | Do more while I am away | [Background work](#background-work), then check cost, privacy and permission for that job |
 | Talk instead of type | [Voice](#voice), then confirm where your voice and words are sent |
+| Build more of Echo | [Echo parts](#echo-parts), then the sections each part needs |
 
 ## Goal
 
@@ -85,6 +86,20 @@ Offer nothing, a one-time read-only check, or a repeating summary. For a job, ag
 Explain where sound and transcripts would go, who could hear playback, and what is retained. Offer push-to-talk and a transcript preview if supported. Read back uncertain dates, names and requested changes. Use the host's authenticated confirmation for sensitive actions. A familiar voice or a recording cannot authorize one.
 
 *Default* — Text only. Leave microphones and recording off. If a route cannot honor privacy or deletion preferences, keep that route off.
+
+## Echo parts
+
+**Which of these would make a difference for you?**
+
+- Ask questions about my notes and get answers with sources.
+- Have the AI remember what we decided last time.
+- Give my computer jobs and check on them later.
+- Talk to my computer's AI from my phone.
+- Keep everything on my own computer.
+
+Map each answer to a layer in the [build guides](build/README.md) and start with the lowest one. Explain in a sentence what each layer needs: a computer left on, an installed program, an account, an internet connection. For phone access, explain that the computer becomes reachable from the internet through a secret address, and that anyone holding the address could start tasks.
+
+*Default* — The notebook only. Offer the next layer after the person has seen the first one working.
 
 ## Close or resume
 

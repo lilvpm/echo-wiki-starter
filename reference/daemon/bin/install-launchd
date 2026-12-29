@@ -1,0 +1,16 @@
+#!/bin/sh
+# Installs (or reinstalls) the Echo daemon as a per-user launchd agent.
+# Undo with: daemon/bin/install-launchd --uninstall
+set -e
+LABEL=com.example.echo.daemon
+DEST="$HOME/Library/LaunchAgents/$LABEL.plist"
+DAEMON="$(cd "$(dirname "$0")/.." && pwd)"
+LOGS="$HOME/Library/Logs/Echo"
+PYTHON="$(command -v python3)"
+launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
+if [ "$1" = "--uninstall" ]; then rm -f "$DEST"; echo "uninstalled $LABEL"; exit 0; fi
+mkdir -p "$LOGS"
+sed -e "s|@PYTHON@|$PYTHON|g" -e "s|@DAEMON@|$DAEMON|g" -e "s|@LOGS@|$LOGS|g" \
+  "$DAEMON/launchd/$LABEL.plist.template" > "$DEST"
+launchctl bootstrap "gui/$(id -u)" "$DEST"
+echo "installed $LABEL (python $PYTHON, logs $LOGS/echod.log)"

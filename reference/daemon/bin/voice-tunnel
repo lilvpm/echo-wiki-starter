@@ -1,0 +1,28 @@
+#!/bin/sh
+# Temporary public URL for the Echo MCP endpoint, for testing
+# phone voice assistants. Uses a Cloudflare "quick tunnel": no account or DNS
+# change, a new random URL every run, gone when this process stops (Ctrl-C).
+# The endpoint still requires the token. Lookup tools are read-only; the task
+# tools can start agents (including Force development), within [mcp.voice].
+set -e
+STATE="$HOME/Library/Application Support/Echo"
+PORT=8770
+curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null || { echo "Echo daemon not answering on $PORT"; exit 1; }
+LOG="$STATE/tunnel.log"
+: > "$LOG"
+cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" >"$LOG" 2>&1 &
+PID=$!
+trap 'kill $PID 2>/dev/null' INT TERM EXIT
+for _ in $(seq 1 30); do
+  URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG" | head -1)
+  [ -n "$URL" ] && break; sleep 1
+done
+[ -n "$URL" ] || { echo "tunnel did not start; see $LOG"; exit 1; }
+TOKEN=$(cat "$STATE/mcp_token")
+umask 077
+printf '%s/mcp/%s\n' "$URL" "$TOKEN" > "$STATE/voice-connector-url.txt"
+echo "Tunnel up (pid $PID). Connector URL saved to:"
+echo "  $STATE/voice-connector-url.txt"
+echo "It contains the secret token: paste it into the app, don't share it."
+echo "Ctrl-C to close the tunnel."
+wait $PID

@@ -1,0 +1,64 @@
+{
+  "source": "Audit #369; final native quota frames from tasks #364 (Fable) and #365 (Opus). Session/UUID fields omitted.",
+  "now": 1796594000,
+  "observed_at": 1796579663.523565,
+  "reset": 1796706000,
+  "frames": {
+    "364": {
+      "type": "rate_limit_event",
+      "rate_limit_info": {
+        "status": "rejected",
+        "resetsAt": 1796706000,
+        "rateLimitType": "seven_day_overage_included",
+        "overageStatus": "rejected",
+        "overageDisabledReason": "org_level_disabled",
+        "isUsingOverage": false,
+        "unifiedWindows": {
+          "five_hour": {
+            "utilization": 0.29,
+            "resetsAt": 1796593200,
+            "status": "allowed"
+          },
+          "seven_day": {
+            "utilization": 0.7,
+            "resetsAt": 1796706000,
+            "status": "allowed"
+          },
+          "seven_day_overage_included": {
+            "utilization": 1,
+            "resetsAt": 1796706000,
+            "status": "rejected",
+            "surpassedThreshold": 1
+          }
+        }
+      }
+    },
+    "365": {
+      "type": "rate_limit_event",
+      "rate_limit_info": {
+        "status": "allowed",
+        "resetsAt": 1796593200,
+        "rateLimitType": "five_hour",
+        "overageStatus": "rejected",
+        "overageDisabledReason": "org_level_disabled",
+        "isUsingOverage": false,
+        "unifiedWindows": {
+          "five_hour": {
+            "utilization": 0.29,
+            "resetsAt": 1796593200,
+            "status": "allowed"
+          },
+          "seven_day": {
+            "utilization": 0.7,
+            "resetsAt": 1796706000,
+            "status": "allowed"
+          }
+        }
+      }
+    }
+  },
+  "waiting_models": {
+    "366": "opus",
+    "371": "sonnet"
+  }
+}
